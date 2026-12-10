@@ -60,6 +60,12 @@ a { color: var(--accent); }
 .top-meta span { white-space: nowrap; }
 .lede { display: grid; grid-template-columns: minmax(0, 1.35fr) minmax(280px, 0.65fr); gap: var(--step-6); padding: var(--step-6) 0 var(--step-5); }
 .lede p { color: var(--muted); max-width: 62ch; margin-top: var(--step-2); }
+.evidence { background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius-panel); padding: var(--step-5); margin-bottom: var(--step-5); }
+.evidence .sub { color: var(--muted); max-width: 80ch; margin-top: var(--step-2); }
+.evidence-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: var(--step-3); margin-top: var(--step-4); }
+.evidence-item { display: grid; gap: 2px; border-top: 2px solid var(--accent); padding-top: var(--step-2); }
+.evidence-item span { color: var(--muted); font-size: 12px; }
+.evidence-item b { font-family: var(--font-num); font-size: 14px; font-weight: 600; }
 .facts { display: grid; gap: var(--step-2); align-content: start; border-left: 1px solid var(--border); padding-left: var(--step-5); }
 .fact { display: flex; align-items: baseline; justify-content: space-between; gap: var(--step-3); }
 .fact b { font-family: var(--font-num); font-size: 15px; font-weight: 500; }
