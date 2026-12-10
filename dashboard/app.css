@@ -140,6 +140,10 @@ tbody tr[data-selected="true"] { background: var(--accent-soft); }
 .steps b { display: block; font-weight: 500; }
 .cost { color: var(--muted); font-size: 12px; font-family: var(--font-num); }
 .note { margin-top: var(--step-4); padding-top: var(--step-4); border-top: 1px solid var(--border); color: var(--muted); font-size: 12px; }
+.rankcell { display: flex; flex-direction: column; gap: 2px; }
+.rankcell .sub { font-size: 11px; white-space: nowrap; }
+.curve-chart { margin-top: var(--step-4); }
+.curve-chart svg { width: 100%; height: auto; display: block; background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius-control); }
 
 @media (max-width: 900px) {
   .shell { padding: var(--step-4); }
