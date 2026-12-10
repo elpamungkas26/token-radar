@@ -11,15 +11,96 @@ positioned for one?
 
 The answer is a static web dashboard. It ranks 226 pre-token protocols by an implied
 value for their launch, shows a detail view for every protocol with the full working of
-its number, and gives each one a concrete seven-step farm plan with a cost and a time on
+its number, and gives each one a concrete ten-step farm plan with a cost and a time on
 every step. Everything is computed from a single sealed snapshot of DefiLlama protocol
 data; the dashboard renders with no network at all.
 
-This is model radar-3. The value of a row now comes from a size curve fitted to the
-live-token protocols, not a flat category multiple, and every row carries peer odds, a
-bootstrap rank range, and a pro-rata farm-economics line. The evidence for the model —
-the curve's fit, the odds model's held-out scores, and two walk-forward checks — is on
-the dashboard itself, in the panel below the board.
+This is model radar-4. The value of a row still comes from a size curve fitted to the
+live-token protocols, and every row still carries peer odds, a bootstrap rank range, and
+a pro-rata farm-economics line — but the odds model is rebuilt around the features that
+survive a time split, the evidence now includes a placebo test and an ablation test, the
+farm plan is ten steps with a net per hour and a T-bill verdict, and the dashboard
+refits the size curve in the browser and puts the evidence first. The evidence for the
+model — the curve's fit, the odds model's held-out scores, two walk-forward checks, the
+placebo, and the ablation — is on the dashboard itself, in the panel below the board
+and in a summary strip above it.
+
+## What changed in radar-4
+
+Radar-4 is a rebuild of the evidence, not a new ranking formula. The size curve is
+unchanged, and so is the order of the board: Steakhouse Financial, Gauntlet, USDD,
+Nonce Capital and Veda still head it, at $100.4M, $80.0M, $39.1M, $32.7M and $31.9M.
+What changed is how the model is tested, how the odds are fitted, and how much of the
+farm plan the entry shows.
+
+**Peer odds, rebuilt.** The odds model used to take five features — log TVL, log age,
+seven-day growth, the category live rate, and the chain count — and scored a mean
+time-fold AUC of 0.716 (0.683 and 0.750 on the two folds, Brier 0.178 and 0.205).
+Radar-4 drops log age and rebuilds the model on five different features: log TVL,
+seven-day growth, the category live rate, log(chains + 1), and growth squared. The
+mean time-fold AUC rises to 0.799 (0.807 and 0.791, Brier 0.188 and 0.153); the
+random-split AUC is 0.786 (Brier 0.188), about where it was. Log age was dropped
+because the ablation showed it hurts the time folds: age shifts between the training
+window and the test window, so a model that leans on it does not travel, and the
+improvement from removing it held up on two fresh time folds that were not used to
+pick the features. The category live rate is the model's load-bearing feature — the
+ablation shows the mean time-fold AUC falls to 0.631 without it — followed by growth
+(0.778 without it) and log(chains + 1) (0.784 without it).
+
+**The size curve, kept — honestly.** Several curve alternatives were tried and
+rejected: adding log age or growth to the curve, shrinking the slope, and fitting a
+curve per category. None beat the radar-3 curve clearly on the walk-forward folds
+(the median log error stays 1.456 and 1.394, about a fourfold miss), and the
+per-category curves have too few live protocols to fit on. So radar-4 keeps the
+curve, and says so: the ablation shows the curve is the value model's load-bearing
+term — replacing it with a flat multiple lifts the median log error from 1.444 to
+1.719 — while the growth and maturity multipliers move the error by almost nothing
+(the maturity multiplier even helps to remove on average, 1.387 against 1.444). The
+entry keeps growth and maturity in the formula anyway, because the bounty asks the
+value to follow the snapshot's own TVL, seven-day growth and time without a token,
+and the ablation prints that trade-off instead of hiding it.
+
+**Placebo test.** Shuffle the target and refit. The curve is fit on market caps
+shuffled among the live protocols, and the odds are fit on labels shuffled among the
+training rows, with the category live rates kept as they are — shuffling them too
+would let a protocol's own shuffled label leak back through its category's rate.
+The curve's R-squared falls from 0.1429 to 0.0029; the odds' AUC falls from 0.786
+to 0.504 on the random split, and from 0.807 / 0.791 to 0.497 / 0.509 on the two time
+folds. Everything lands at or near chance. The signal is in the data, not in the
+fitting.
+
+**Ablation test.** One term out at a time, re-scored on the same held-out folds.
+For the value model: without the curve, 1.719; without the category factor, 1.434;
+without the growth multiplier, 1.444; without the maturity multiplier, 1.387; the
+full model is 1.444. For the odds: without log TVL, 0.796; without growth, 0.778;
+without the category live rate, 0.631; without log(chains + 1), 0.784; without
+growth squared, 0.796; the full model is 0.799. The tables are on the dashboard,
+in the model panel.
+
+**Farm plan, ten steps.** Three steps were added: a weekly check of the protocol's
+announcements and its TVL, so a program that ends or a TVL that halves is noticed
+before more gas is spent; an exit step, unwinding the position after the hold (or
+sooner if its share falls); and a claim step, claiming only from the link the
+protocol itself publishes, with the token contract checked on the chain's explorer
+first. Every row also carries a net per hour — the net divided by the active hours
+the plan takes (setup, weekly actions, claim, log) — and a T-bill verdict, which
+compares the net with what the same capital would earn at 4% a year in a risk-free
+bill over the hold. For Steakhouse Financial the net is −$15.53 over 1.33 active
+hours, −$11.65 an hour, and below the T-bill's $0.49. Across the board, 70 rows beat
+the T-bill and 156 fall below it; the entry says so for each row rather than showing
+only the rows that look good.
+
+**Browser refit and evidence first.** The dashboard now refits the Huber size curve
+in the browser, from the 119 live-token points it carries, using the same
+iteratively reweighted least squares the program runs — and it reproduces the
+board's curve values to the dollar, because the program rounds the fitted intercept
+and slope to four decimals before scoring and the browser does the same. The
+validation summary — odds AUC and Brier, walk-forward error, curve R-squared, the
+placebo, the ablation headlines, and the refit match — sits in a strip above the
+board, before any row. An integrity strip in the model panel states the snapshot's
+protocol count, its freeze date, the watchlist coverage (40 / 40), the live
+protocols set aside (24), that the page makes no network request, and that the
+program is deterministic.
 
 ## What you are looking at
 
@@ -140,19 +221,21 @@ for every row in its detail view.
 
 ## Peer odds, bootstrap rank ranges, and walk-forward checks
 
-A value without a sense of its uncertainty is a trap, so radar-3 reports three
+A value without a sense of its uncertainty is a trap, so radar-4 reports five
 kinds of evidence for every row and for the model as a whole.
 
 **Peer odds.** A logistic model estimates the share of protocols like a given one
-that already have a trading token, from log TVL, log age, seven-day growth, the
-category's live rate, and the chain count. It is trained on 408 protocols: 119 that
-already have a trading token with a market cap, against 289 truly pre-token and
+that already have a trading token, from log TVL, seven-day growth, the category's
+live rate, log(chains + 1), and growth squared. It is trained on 408 protocols: 119
+that already have a trading token with a market cap, against 289 truly pre-token and
 rankable ones. Protocols that carry a token identifier but no market cap are left
 out of training, because their label is ambiguous — a named-but-unpriced token is
 neither a confirmed launch nor a pre-token protocol. Held out, the model scores an
-AUC of 0.790 on a seeded random split (Brier 0.188), and an AUC of 0.683 (Brier
-0.178) and 0.750 (Brier 0.205) on two time folds, training on older listings and
-testing on newer ones. The odds are a peer benchmark — how common a token is among
+AUC of 0.786 on a seeded random split (Brier 0.188), and an AUC of 0.807 (Brier
+0.188) and 0.791 (Brier 0.153) on two time folds, training on older listings and
+testing on newer ones. Log age was in the radar-3 model and is not in this one: the
+ablation showed it hurts the time folds, and removing it lifted the mean time-fold
+AUC from 0.716 to 0.799. The odds are a peer benchmark — how common a token is among
 protocols like this one — not a promise that this protocol will launch. A low odds
 is expected for a pre-token protocol; that is why it is still on the board.
 
@@ -170,6 +253,19 @@ to test) and before 2025-01-01 (57 to train, 62 to test). The median absolute lo
 error is 1.456 and 1.394 — about a fourfold miss in the typical case. That is the
 same noise the R-squared already showed, and it is reported on the dashboard
 rather than hidden. The curve ranks protocols; it does not price them precisely.
+
+**Placebo test.** Shuffle the target and refit: the curve on market caps shuffled
+among the live protocols, the odds on labels shuffled among the training rows. The
+curve's R-squared falls from 0.1429 to 0.0029; the odds' AUC falls from 0.786 to
+0.504 on the random split and from 0.807 / 0.791 to 0.497 / 0.509 on the time folds.
+The signal is in the data, not in the fitting.
+
+**Ablation test.** One term out at a time, re-scored on the same held-out folds.
+The size curve is the value model's load-bearing term (median log error 1.444 with
+it, 1.719 without); the category live rate is the odds model's (mean time-fold AUC
+0.799 with it, 0.631 without). The full tables are on the dashboard, in the model
+panel — including the terms that barely matter, because a term that does not move
+the metric is a fact the reader deserves to see.
 
 ## Growth and maturity
 
@@ -191,14 +287,14 @@ for every row.
 
 ## The farm plans
 
-Every ranked row carries a seven-step farm plan. The steps are not written by hand
+Every ranked row carries a ten-step farm plan. The steps are not written by hand
 for each protocol; they are derived from the protocol's category, its chains, its
 TVL, and its age. There are fifteen kinds of on-chain action in the generator,
 covering the categories the snapshot actually contains — including Payments, Chain,
 Basis Trading, Governance, and CeDeFi — so a payment protocol gets a different
 second step than a lending protocol, and a chain gets a different one than a DEX.
 
-The seven steps, in order, are:
+The ten steps, in order, are:
 
 1. **A fresh wallet.** Use a wallet that holds only the funds you plan to farm,
    and keep its seed phrase offline.
@@ -213,9 +309,18 @@ The seven steps, in order, are:
 5. **The hold.** Keep the position for a minimum period (30, 45, or 60 days,
    according to the protocol's age) so the activity is counted in more than one
    snapshot.
-6. **Check the points page.** Look for the protocol's own points, season, or
+6. **Monitor weekly.** Check the protocol's announcements and its TVL once a week;
+   if the points program ends or the TVL falls by more than half, reassess the
+   position before spending more gas.
+7. **Check the points page.** Look for the protocol's own points, season, or
    rewards page, if it has one, and confirm the activity is being tracked.
-7. **Keep a farm log.** Record each action with its date and transaction hash, so
+8. **Exit.** After the hold — or sooner if the position's share falls — unwind the
+   position: withdraw the capital, keep the receipt tokens, and leave the gas
+   reserve in the wallet.
+9. **Claim.** Claim the airdrop only from the link the protocol itself publishes;
+   check the token contract on the chain's explorer before signing anything, and
+   move the tokens to the fresh wallet.
+10. **Keep a farm log.** Record each action with its date and transaction hash, so
    you can prove the activity later.
 
 Every step states a **cost** and a **time** explicitly — for example, "under $3 of
@@ -233,7 +338,13 @@ slice is $5.47, against $21 of gas, a net of −$15.53. That is a floor, not a
 promise: airdrops reward activity, not TVL share, so the real upside is the option
 on a launch worth $100.4M, and the gas is the price of holding it. The net is
 negative for most rows, because a $150 position in a billion-dollar protocol is a
-tiny share; the board shows the arithmetic rather than hiding it.
+tiny share; the board shows the arithmetic rather than hiding it. Radar-4 adds two
+lines to the economics: the **net per hour**, the net divided by the active hours
+the plan takes (setup, weekly actions, claim, log) — for Steakhouse, −$11.65 an
+hour over 1.33 active hours — and a **T-bill verdict**, which compares the net with
+what the same capital would earn at 4% a year in a risk-free bill over the hold
+($0.49 for Steakhouse, so the verdict is "below"). Across the board, 70 rows beat
+the T-bill and 156 fall below it.
 
 ## The data
 
@@ -267,20 +378,23 @@ value, and no farm plan; deriving those is the entry's work.
 `board.json` is the ranked board the program writes: 226 rows, one per rankable
 pre-token protocol, in rank order. Each row carries the protocol's slug, name,
 category, chains, TVL, seven-day change, age in days, implied value in dollars,
-its rank, whether it is on the watchlist, and its seven-step farm plan. Radar-3
-adds, on every row: the peer odds (the share of similar protocols that already
+its rank, whether it is on the watchlist, and its ten-step farm plan. Radar-3
+added, on every row: the peer odds (the share of similar protocols that already
 have a trading token), the bootstrap rank range (`rank_low`–`rank_high`) and
 implied-value range (`implied_low`–`implied_high`) across 200 resamples, and the
-pro-rata farm economics (capital, gas, pro-rata slice, net). The model's working
-is on each row too, under `model`: the size-curve value, the category factor, the
-growth and maturity multipliers, and the effective multiple. The whole watchlist
-is covered (40 of 40). The live-token protocols are set aside in a separate list
-with their market caps, never ranked. `data.js` is the same board in the form the
-dashboard reads, plus the curve, the factors, the odds validation, the walk-forward
-results, and the 119 curve points the dashboard draws; the page recomputes each
-row's implied value from that data and checks it against `board.json`, so the two
-cannot silently drift apart. `dossier.json` is the entry dossier the judge reads,
-built by make.fun's own library from the board and the three screenshots.
+pro-rata farm economics (capital, gas, pro-rata slice, net). Radar-4 adds the net
+per hour, the active hours, the T-bill return and verdict, and the hold in days to
+the farm economics. The model's working is on each row too, under `model`: the
+size-curve value, the category factor, the growth and maturity multipliers, and the
+effective multiple. The whole watchlist is covered (40 of 40). The live-token
+protocols are set aside in a separate list with their market caps, never ranked.
+`data.js` is the same board in the form the dashboard reads, plus the curve, the
+factors, the odds validation, the walk-forward results, the placebo and ablation
+results, and the 119 curve points the dashboard draws and refits; the page
+recomputes each row's implied value from that data and checks it against
+`board.json`, so the two cannot silently drift apart. `dossier.json` is the entry
+dossier the judge reads, built by make.fun's own library from the board and the
+three screenshots.
 
 ## How to run it
 
@@ -308,7 +422,7 @@ The program validates its own output before it writes the dossier:
 - The board has 226 rows, the whole watchlist is covered, and every slug is
   unique.
 - Ranks run 1–226 with no gaps, and implied value does not rise as rank falls.
-- Every row has seven farm steps, each 20–600 characters, each with a cost and a
+- Every row has ten farm steps, each 20–600 characters, each with a cost and a
   time.
 - Two runs from the same snapshot produce byte-identical `board.json`, `data.js`,
   and dashboard copies — the build is deterministic.
@@ -327,6 +441,10 @@ The program validates its own output before it writes the dossier:
 - `lib/radar3.ts` — the radar-3 evidence: the Huber size curve, the peer-odds
   logistic model and its held-out validation, the bootstrap rank ranges, the
   walk-forward checks, and the pro-rata farm economics.
+- `lib/radar4.ts` — the radar-4 evidence: the rebuilt five-feature odds model and
+  its held-out validation, the placebo test, the ablation test, the ten-step farm
+  plan, and the extended farm economics (net per hour, active hours, T-bill
+  verdict).
 - `vendor/makefun-board.ts` — make.fun's dossier library, copied unchanged from
   the kit.
 - `dashboard/` — the static page: `index.html`, `app.css`, `app.js`. No network.
@@ -365,7 +483,7 @@ view shows it:
 - Seven-day change: −2.19%, giving a growth multiplier of 0.9868.
 - Age: 543 days with no token, giving a maturity multiplier of 0.8546.
 - Implied value: $77.9M × 1.528 × 0.9868 × 0.8546 = $100.4M.
-- Peer odds: 7.0%. Bootstrap rank range: 1–1; implied-value range $40.9M–$211.3M.
+- Peer odds: 9.9%. Bootstrap rank range: 1–1; implied-value range $40.9M–$211.3M.
 
 Rank 2 is Gauntlet, also a Risk Curator, with $1.58B of TVL and a seven-day change
 of +5.64%, giving an implied value of $80.0M and a rank range of 2–3. Rank 3 is
@@ -444,7 +562,7 @@ for sixth through tenth.
   `screenshots/`, and `dossier.json`, and that a second run produces
   byte-identical `board.json`, `data.js`, and dashboard copies.
 - Confirm `board.json` has 226 rows, covers the whole 40-protocol watchlist, and
-  every row has seven farm steps with a cost and a time.
+  every row has ten farm steps with a cost and a time.
 - Confirm the three screenshots in `screenshots/` show the board, a detail view,
   and a filtered view, and that they match what the dashboard renders.
 - Confirm `dossier.json` is under the 1,572,864-byte cap.
