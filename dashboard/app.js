@@ -357,7 +357,11 @@
           );
         }))
       ),
-      el('p', { class: 'sub', text: 'The eight highest multiples above; every category on the board is scored the same way.' })
+      el('p', { class: 'sub', text: 'The eight highest multiples above; every category on the board is scored the same way.' }),
+      el('h3', { text: 'How to read a farm plan' }),
+      el('p', { class: 'sub', text: 'Every row carries seven steps, derived from its category, chains, TVL and age — never written by hand for one protocol. The first step is a fresh wallet that holds only the funds you plan to farm. The second is the qualifying action for its category: a vault deposit, a swap, a borrow, a vote, and so on. The third keeps the chain\'s own gas token in the wallet so a transaction never fails for fees. The fourth is one qualifying action each week. The fifth is a hold of 30, 45 or 60 days, by the protocol\'s age, so the activity is counted in more than one snapshot. The sixth is to check the protocol\'s own points or rewards page. The seventh is to keep a log of every action with its date and transaction hash. Each step states its cost and its time, so the price of positioning is visible before anything is spent.' }),
+      el('h3', { text: 'What this is not' }),
+      el('p', { class: 'sub', text: 'An implied value is a model, not a price and not a promise. A protocol on this board may never launch a token, and a launch may be worth far less — or more — than the number shown. The snapshot is frozen at ' + DATA.as_of + '; protocols change, TVL moves, and new protocols appear. The farm plans are derived from category, chain, TVL and age; they do not know a protocol\'s actual points program or eligibility rules, which live on its own pages. Nothing here is financial advice.' })
     );
   }
 
