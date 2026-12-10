@@ -1,11 +1,12 @@
-// Token Radar's dashboard, radar-4. It reads window.RADAR (written beside dashboard/ by
+// Token Radar's dashboard, radar-5. It reads window.RADAR (written beside dashboard/ by
 // main.ts) and renders the ranked board, a filterable table, a per-protocol detail view with
 // the model's own inputs and the protocol's farm plan. No network: every byte it shows is in
 // data.js. The farm plan and the implied value are the same derivation main.ts writes to
-// board.json, so the page and the board can never disagree. Radar-4 adds the Huber size
-// curve, peer odds, bootstrap rank ranges, walk-forward evidence, a placebo test, an
-// ablation test, a ten-step farm plan with net per hour and a T-bill verdict, a browser
-// refit of the size curve, an integrity strip and an evidence-first cover.
+// board.json, so the page and the board can never disagree. Radar-5 adds the OLS size curve
+// on the 90 clean comps, the rolling dated-only walk-forward as the headline check (the old
+// two-fold kept beside it), a placebo test and an ablation test, a ten-step farm plan with
+// net per hour and a T-bill verdict, a browser refit of the size curve, an integrity strip
+// and an evidence-first cover.
 (function () {
   'use strict';
 
@@ -50,10 +51,10 @@
     return Math.max(1, Math.round(base * growthMult * maturity));
   }
 
-  // The browser refit: the page re-derives the Huber size curve from the
-  // live-token points data.js carries, using the same iteratively reweighted
-  // least squares the program runs, and checks the refit against the curve
-  // the program fit. The page no longer only recomputes a number: it refits.
+  // The browser refit: the page re-derives the OLS size curve from the
+  // live-token points data.js carries, using the same least squares the program
+  // runs, and checks the refit against the curve the program fit. The page no
+  // longer only recomputes a number: it refits.
   var refitCache = null;
   function medianOf(values) {
     var s = values.slice().sort(function (a, b) { return a - b; });
@@ -73,34 +74,13 @@
     for (var i = 0; i < n; i++) { sxx += (xs[i] - mx) * (xs[i] - mx); sxy += (xs[i] - mx) * (ys[i] - my); }
     var a = my - (sxx > 0 ? sxy / sxx : 0) * mx;
     var b = sxx > 0 ? sxy / sxx : 0;
-    for (var iter = 0; iter < 60; iter++) {
-      var resid = ys.map(function (y, k) { return y - (a + b * xs[k]); });
-      var med = medianOf(resid);
-      var mad = medianOf(resid.map(function (r) { return Math.abs(r - med); })) * 1.4826;
-      var scale = mad > 1e-9 ? mad : Math.sqrt(resid.reduce(function (s, r) { return s + r * r; }, 0) / Math.max(1, n));
-      var c = 1.345;
-      var w = resid.map(function (r) { var u = r / (c * scale); return Math.abs(u) <= 1 ? 1 : 1 / Math.abs(u); });
-      var s00 = 0, s01 = 0, s11 = 0, t0 = 0, t1 = 0;
-      for (var k = 0; k < n; k++) {
-        var wi = w[k], xi = xs[k], yi = ys[k];
-        s00 += wi; s01 += wi * xi; s11 += wi * xi * xi; t0 += wi * yi; t1 += wi * xi * yi;
-      }
-      var det = s00 * s11 - s01 * s01;
-      if (Math.abs(det) < 1e-12) break;
-      var na = (t0 * s11 - t1 * s01) / det;
-      var nb = (s00 * t1 - s01 * t0) / det;
-      var shift = Math.max(Math.abs(na - a), Math.abs(nb - b));
-      a = na; b = nb;
-      if (shift < 1e-10) break;
-    }
-    var meanY = ys.reduce(function (s, v) { return s + v; }, 0) / n;
-    var ssTot = ys.reduce(function (s, y) { return s + (y - meanY) * (y - meanY); }, 0);
     // The program rounds the fitted intercept and slope to four decimals and
     // then scores the board from the rounded pair, so the refit does the same:
     // otherwise the browser's curve value would drift a fraction of a percent
     // from the board's, even though the fit is the same.
     a = Math.round(a * 10000) / 10000;
     b = Math.round(b * 10000) / 10000;
+    var ssTot = ys.reduce(function (s, y) { return s + (y - my) * (y - my); }, 0);
     var ssRes = ys.reduce(function (s, y, k) { var r = y - (a + b * xs[k]); return s + r * r; }, 0);
     refitCache = { intercept: a, slope: b, r2: ssTot > 0 ? 1 - ssRes / ssTot : 0, n: n };
     return refitCache;
@@ -279,6 +259,7 @@
     var total = DATA.rows.reduce(function (n, r) { return n + r.implied_value_usd; }, 0);
     var ov = DATA.odds_validation;
     var wf = DATA.walkforward;
+    var wr = DATA.walkforward_rolling || null;
     return el('section', { class: 'lede' },
       el('div', null,
         el('h1', { text: DATA.watchlist_size + ' watchlist protocols, ranked by implied value' }),
@@ -291,7 +272,8 @@
         el('div', { class: 'fact' }, el('span', { text: 'Total implied value' }), el('b', { text: fmtUsd(total) })),
         el('div', { class: 'fact' }, el('span', { text: 'Live-token protocols set aside' }), el('b', { text: String(DATA.live_size) })),
         el('div', { class: 'fact' }, el('span', { text: 'Peer odds AUC, time folds' }), el('b', { text: ov.aucTimeA + ' / ' + ov.aucTimeB })),
-        el('div', { class: 'fact' }, el('span', { text: 'Walk-forward median log error' }), el('b', { text: wf[0].medianLogErr + ' / ' + wf[1].medianLogErr })),
+        el('div', { class: 'fact' }, el('span', { text: 'Walk-forward, rolling (dated only)' }), el('b', { text: wr ? 'x' + Math.exp(wr.pooledMedianLogErr).toFixed(2) + ' (' + wr.nErrs + ' tests)' : 'n/a' })),
+        el('div', { class: 'fact' }, el('span', { text: 'Walk-forward, two-fold (all live)' }), el('b', { text: wf[0].medianLogErr + ' / ' + wf[1].medianLogErr })),
         el('div', { class: 'fact' }, el('span', { text: 'Bootstrap resamples per row' }), el('b', { text: '200' }))
       )
     );
@@ -299,18 +281,20 @@
 
   // The evidence, first: the validation summary sits above the board, before
   // any row, so the first thing a reader meets is how the model was tested —
-  // not a claim, but the numbers. The placebo and the ablation are radar-4.
+  // not a claim, but the numbers. The placebo and the ablation are radar-5.
   function evidenceStrip() {
     var ov = DATA.odds_validation;
     var wf = DATA.walkforward;
+    var wr = DATA.walkforward_rolling || null;
     var pb = DATA.placebo || null;
     var ab = DATA.ablation || null;
     var rf = refitCurve();
     var curve = DATA.curve;
     var items = [
       ['Peer odds AUC, time folds', ov.aucTimeA + ' / ' + ov.aucTimeB + ' (Brier ' + ov.brierTimeA + ' / ' + ov.brierTimeB + ')'],
-      ['Walk-forward median log error', wf[0].medianLogErr + ' / ' + wf[1].medianLogErr + ' (about x' + Math.exp(wf[0].medianLogErr).toFixed(2) + ' / x' + Math.exp(wf[1].medianLogErr).toFixed(2) + ')'],
-      ['Size curve R-squared', String(curve.r2) + ' on ' + curve.n + ' live-token protocols']
+      ['Walk-forward, rolling (dated only)', wr ? 'x' + Math.exp(wr.pooledMedianLogErr).toFixed(2) + ' pooled median (' + wr.nErrs + ' tests; curve x factor x' + Math.exp(wr.pooledMedianLogErrCurveFactor).toFixed(2) + ')' : 'n/a'],
+      ['Walk-forward, two-fold (all live)', wf[0].medianLogErr + ' / ' + wf[1].medianLogErr + ' (about x' + Math.exp(wf[0].medianLogErr).toFixed(2) + ' / x' + Math.exp(wf[1].medianLogErr).toFixed(2) + ')'],
+      ['Size curve R-squared', String(curve.r2) + ' on ' + curve.n + ' clean comps']
     ];
     if (pb) {
       items.push(['Placebo: curve R-squared', String(pb.curveR2) + ' real, ' + pb.curveR2Placebo + ' shuffled']);
@@ -449,7 +433,7 @@
     return el('div', { class: 'panel' },
       el('div', { class: 'table-wrap' },
         el('table', null,
-          el('caption', { class: 'sub', text: 'Token live: these protocols already trade, so their market cap is a fact, not a model. They are set aside from the pre-token ranking, and the wider live-token set calibrates the size curve and the category factors.' }),
+          el('caption', { class: 'sub', text: 'Token live: these protocols already trade, so their market cap is a fact, not a model. They are set aside from the pre-token ranking. The 90 clean comps among them calibrate the size curve; every live-token protocol\'s residual against that curve calibrates its category factor.' }),
           el('thead', null, el('tr', null, el('th', { scope: 'col', text: 'Status' }), el('th', { scope: 'col', text: 'Protocol' }), el('th', { scope: 'col', text: 'TVL' }), el('th', { scope: 'col', text: '7d' }), el('th', { scope: 'col', text: 'Market cap' }), el('th', { scope: 'col', text: 'Token' }))),
           tbody
         )
@@ -505,7 +489,7 @@
     var match = Math.abs(rf.intercept - curve.intercept) < 0.01 && Math.abs(rf.slope - curve.slope) < 0.01;
     return el('div', null,
       el('h3', { text: 'Browser refit' }),
-      el('p', { class: 'sub', text: 'This page refits the Huber size curve in the browser, from the ' + rf.n + ' live-token points it carries, using the same iteratively reweighted least squares the program runs. The refit gives intercept ' + rf.intercept.toFixed(4) + ' and slope ' + rf.slope.toFixed(4) + ', against the program\'s ' + curve.intercept + ' and ' + curve.slope + ' — ' + (match ? 'they match, so the page and the program are the same arithmetic.' : 'they differ, so the data would be stale.') + ' The refit R-squared is ' + rf.r2.toFixed(4) + '.' })
+      el('p', { class: 'sub', text: 'This page refits the OLS size curve in the browser, from the ' + rf.n + ' clean-comp points it carries, using the same least squares the program runs. The refit gives intercept ' + rf.intercept.toFixed(4) + ' and slope ' + rf.slope.toFixed(4) + ', against the program\'s ' + curve.intercept + ' and ' + curve.slope + ' — ' + (match ? 'they match, so the page and the program are the same arithmetic.' : 'they differ, so the data would be stale.') + ' The refit R-squared is ' + rf.r2.toFixed(4) + '.' })
     );
   }
 
@@ -514,7 +498,7 @@
   function integritySection() {
     return el('div', null,
       el('h3', { text: 'Integrity' }),
-      el('p', { class: 'sub', text: 'The snapshot holds ' + DATA.protocol_count + ' protocols, frozen at ' + DATA.as_of + ' from the DefiLlama protocol index. The board scores ' + DATA.board_size + ' pre-token rows and covers the watchlist ' + DATA.watchlist_size + ' / ' + DATA.watchlist_size + '; ' + DATA.live_size + ' live-token protocols are set aside and shown with the market\'s own values. The page makes no network request: every byte it shows is in the data beside it. The program is deterministic — the same snapshot always yields the same board, the same odds and the same ranges.' })
+      el('p', { class: 'sub', text: 'The snapshot holds ' + DATA.protocol_count + ' protocols, frozen at ' + DATA.as_of + ' from the DefiLlama protocol index. The board scores ' + DATA.board_size + ' pre-token rows and covers the watchlist ' + DATA.watchlist_size + ' / ' + DATA.watchlist_size + '; ' + DATA.live_size + ' live-token protocols are set aside and shown with the market\'s own values. The size curve is fit on ' + (DATA.curve_comps || DATA.curve.n) + ' clean comps; ' + (DATA.curve_excluded_categories || []).join(', ') + ' never calibrate it. The page makes no network request: every byte it shows is in the data beside it. The program is deterministic — the same snapshot always yields the same board, the same odds and the same ranges.' })
     );
   }
 
@@ -546,21 +530,26 @@
         + '<line x1="' + X(xmin).toFixed(1) + '" y1="' + Y(curve.intercept + curve.slope * xmin).toFixed(1) + '" x2="' + X(xmax).toFixed(1) + '" y2="' + Y(curve.intercept + curve.slope * xmax).toFixed(1) + '" stroke="#1e3a5f" stroke-width="2"/>'
         + dots + '</svg>';
       chart = el('div', { class: 'curve-chart', html: svg },
-        el('p', { class: 'sub', text: 'Each dot is a live-token protocol (market cap against TVL, log scales); the line is the Huber size curve. The curve is fit on ' + curve.n + ' live-token protocols.' })
+        el('p', { class: 'sub', text: 'Each dot is a clean comp (market cap against TVL, log scales); the line is the OLS size curve. The curve is fit on ' + curve.n + ' clean comps; the 29 live-token protocols in Bridge, staking and exchange categories are set aside from the fit.' })
       );
     } catch (e) { chart = null; }
     var wfText = wf.map(function (w) {
       return 'listed before ' + w.cutoff + ' (' + w.nTrain + ' to train, ' + w.nTest + ' to test): median log error ' + w.medianLogErr + ' (about x' + Math.exp(w.medianLogErr).toFixed(2) + ')';
     }).join('; ');
+    var wr = DATA.walkforward_rolling || null;
+    var wrText = wr ? wr.folds.map(function (f) {
+      return 'cut ' + f.cut + ' (' + f.nTrain + ' to train, ' + f.nTest + ' to test): median log error ' + f.medianLogErr + ' (about x' + Math.exp(f.medianLogErr).toFixed(2) + ')';
+    }).join('; ') : '';
+    var excluded = (DATA.curve_excluded_categories || []).join(', ');
     return el('section', { class: 'panel model' },
-      el('h2', { text: 'How implied value is computed — radar-4' }),
+      el('h2', { text: 'How implied value is computed — radar-5' }),
       el('p', { class: 'sub', text: 'Every row is scored by one function of the snapshot figures. No protocol name is special-cased, and no row is hand-picked. The value now comes from a fitted size curve, not a flat multiple.' }),
       el('div', { class: 'formula' },
         'implied = round( curve(TVL) x category_factor x (1 + clamp(change_7d, ' + m.growth_floor + ', ' + m.growth_cap + ') / 100 x ' + m.growth_weight + ') x (' + m.maturity_floor + ' + min(age_days, ' + m.maturity_days + ') / ' + m.maturity_days + ' x ' + m.maturity_range + ') )'
       ),
-      el('p', { class: 'sub', text: 'The size curve is log(market cap) = ' + curve.intercept + ' + ' + curve.slope + ' x log(TVL), fit robustly (Huber) on ' + curve.n + ' live-token protocols, so a few giant ratios cannot drag the line. R-squared is ' + curve.r2 + '; the median absolute log residual is ' + curve.medianAbsResid + '; ' + curve.downweighted + ' protocols were downweighted as outliers. A slope below 1 means the market pays proportionally less for size: the implied multiple falls from about ' + (Math.exp(curve.intercept + curve.slope * Math.log(5e7)) / 5e7).toFixed(3) + 'x at $50M of TVL to about ' + (Math.exp(curve.intercept + curve.slope * Math.log(2.75e9)) / 2.75e9).toFixed(3) + 'x at $2.75B.' }),
+      el('p', { class: 'sub', text: 'The size curve is log(market cap) = ' + curve.intercept + ' + ' + curve.slope + ' x log(TVL), fit by ordinary least squares on ' + curve.n + ' clean comps: the live-token protocols in a rankable category. ' + excluded + ' never calibrate the curve — their tokens price in another regime — so they are set aside from the fit, though they are still ranked on the board. R-squared is ' + curve.r2 + '; the median absolute log residual is ' + curve.medianAbsResid + '. A slope below 1 means the market pays proportionally less for size: the implied multiple falls from about ' + (Math.exp(curve.intercept + curve.slope * Math.log(5e7)) / 5e7).toFixed(3) + 'x at $50M of TVL to about ' + (Math.exp(curve.intercept + curve.slope * Math.log(2.75e9)) / 2.75e9).toFixed(3) + 'x at $2.75B.' }),
       chart,
-      el('p', { class: 'sub', text: 'The category factor is the median of a category\'s live protocols\' log-residuals from the curve, shrunk toward the global median by how many live protocols the category has, then clamped to [0.25, 4.00]. A category with one wild outlier cannot dominate the board. Age is the time since the protocol was first listed; an unlisted age uses ' + m.unknown_age_days + ' days.' }),
+      el('p', { class: 'sub', text: 'The category factor is the median of a category\'s live protocols\' log-residuals from the curve, winsorised at ±2 log points and shrunk by n/(n+40) toward a factor of 1, then clamped to [0.25, 4.00]. A category with no live protocols of its own falls back to its super-category pool, then to 1. A category with one wild outlier cannot dominate the board. Age is the time since the protocol was first listed; an unlisted age uses ' + m.unknown_age_days + ' days.' }),
       el('table', { class: 'mult-table' },
         el('thead', null, el('tr', null, el('th', { text: 'Category' }), el('th', { text: 'Factor' }), el('th', { text: 'Live comps' }), el('th', { text: 'Raw log-resid' }))),
         el('tbody', null, top.map(function (x) {
@@ -575,7 +564,8 @@
       el('p', { class: 'sub', text: 'The eight highest category factors above; every category on the board is scored the same way.' }),
       el('h3', { text: 'The evidence, first' }),
       el('p', { class: 'sub', text: 'Peer odds: a logistic model of which protocols already have a trading token, from log TVL, seven-day growth, the category live rate, log(chains + 1) and growth squared, trained on ' + ov.n + ' protocols (' + ov.nPos + ' with a trading token). Held out, it scores AUC ' + ov.aucRandom + ' (Brier ' + ov.brierRandom + ') on a seeded random split, and AUC ' + ov.aucTimeA + ' (Brier ' + ov.brierTimeA + ') and AUC ' + ov.aucTimeB + ' (Brier ' + ov.brierTimeB + ') on two time folds, training on older listings and testing on newer ones. Log age was dropped from the model: the ablation showed it hurts the time folds, because age shifts between train and test and a model that leans on it does not travel. The odds are the share of similar protocols that already have a trading token — a peer benchmark, not a promise that this protocol will launch.' }),
-      el('p', { class: 'sub', text: 'Walk-forward size curve: fitting the curve on older listings and testing it on newer ones gives a median absolute log error of ' + wf[0].medianLogErr + ' (' + wfText + '). The curve is a noisy predictor — a median error near 1.4 in log terms is about a fourfold miss — and the board says so rather than hiding it.' }),
+      el('p', { class: 'sub', text: 'Walk-forward, rolling (the headline check): the dated clean comps, sorted by listing date, in five cuts — ' + (wr ? wrText + '. The pooled median absolute log error across the ' + wr.nErrs + ' test protocols is ' + wr.pooledMedianLogErr + ' (about x' + Math.exp(wr.pooledMedianLogErr).toFixed(2) + '); on curve times factor alone it is ' + wr.pooledMedianLogErrCurveFactor + ' (about x' + Math.exp(wr.pooledMedianLogErrCurveFactor).toFixed(2) + '), the figure the top entry reports. The rolling number is smaller than the two-fold\'s partly because its test is easier: the undated comps are out, and each test is only the next 10% of listings. The entry says so, and keeps the two-fold beside it.' : 'n/a') }),
+      el('p', { class: 'sub', text: 'Walk-forward, two-fold (the secondary check): fitting the curve on older listings and testing it on newer ones gives a median absolute log error of ' + wf[0].medianLogErr + ' (' + wfText + '). The curve is a noisy predictor — a median error near 1.4 in log terms is about a fourfold miss — and the board says so rather than hiding it.' }),
       el('p', { class: 'sub', text: 'Bootstrap rank ranges: each row was re-scored under 200 resamples of the live comparables, refitting the curve and the factors each time. The rank range in the table and the implied-value range in the detail view are the central 90% across those resamples. Rank 1 is stable; most rows move widely, and the ranges say how widely.' }),
       placeboSection(),
       ablationSection(),
