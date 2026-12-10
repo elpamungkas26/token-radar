@@ -1,4 +1,4 @@
-// Token Radar's model, radar-2: one snapshot of the protocol universe in, one ranked board out.
+// Token Radar's model, radar-3: one snapshot of the protocol universe in, one ranked board out.
 //
 // The board covers every slug in the snapshot's watchlist (the floor, never a ceiling) and adds
 // every rankable pre-token protocol below the watchlist floor: the early rows the radar exists to
@@ -6,23 +6,40 @@
 // no symbol); the live-token protocols are kept apart and shown with the market's own values, never
 // mixed into the ranked board.
 //
-// Implied value follows only from the snapshot's own figures, through four factors:
+// Implied value follows only from the snapshot's own figures, through a fitted size curve:
 //
-//   multiple   the category's market multiple: the median market-cap/TVL of the live-token
-//              protocols in the same category, shrunk toward the global median by how many live
-//              protocols the category has, then clamped to [0.05, 1.00]. A category with no live
-//              protocol takes the global median. The multiple is computed from the snapshot at
-//              run time; no protocol name and no category is ever special-cased by hand.
-//   base       = tvl_usd x multiple
+//   curve      log(market cap) = a + b log(TVL), fit robustly (Huber) on the live-token
+//              protocols, so a few giant ratios cannot drag the line.
+//   factor     the category's factor on the curve: the median of its live protocols'
+//              log-residuals, shrunk toward the global median and clamped to [0.25, 4.00].
+//   base       = curve value for the protocol's TVL, times its category factor
 //   growth     = clamp(change_7d, -60, 120) per cent
 //   growthMult = 1 + (growth / 100) x GROWTH_WEIGHT
 //   maturity   = 0.65 + min(age_days, 1460) / 1460 x 0.55   (age_days unknown: 365)
 //   implied    = max(1, round(base x growthMult x maturity))
 //
-// A protocol that has run for years with no token and a large TVL is worth more than a young one
-// of the same size, and a fast-growing one more than a shrinking one; the category multiple is
-// what keeps a lending protocol from being scored like a prediction market. The constants are
-// stated in the dashboard, and the page recomputes every row from the same figures.
+// Each row also carries peer odds (a logistic model of which protocols already have a token),
+// a bootstrap rank and implied-value range (200 resamples of the live comparables), and
+// pro-rata farm economics (the launch slice its capital is a share of, against the plan's
+// gas). The evidence — the curve's fit, the odds' held-out AUC and Brier, and the
+// walk-forward error — is computed from the snapshot at run time and shown on the dashboard,
+// so the board's own working is visible. The constants are stated in the dashboard, and the
+// page recomputes every row from the same figures.
+
+import {
+  bootstrapRanges,
+  categoryFactors,
+  categoryLiveRates,
+  evaluateOdds,
+  farmEconomics,
+  fitLive,
+  fitOdds,
+  fitSizeCurve,
+  impliedValue3,
+  oddsDataset,
+  oddsOf,
+  walkForwardCurve,
+} from './radar3.ts';
 
 /** The snapshot's protocol entry: exactly the ten fields the sealed input carries. */
 export interface SnapshotProtocol {
@@ -75,7 +92,7 @@ export const MODEL: ModelConstants = {
 };
 
 /** The model's version label: the dashboard names it. */
-export const MODEL_VERSION = 'radar-2';
+export const MODEL_VERSION = 'radar-3';
 
 /** How many live-token protocols the Live token view carries, by market cap. */
 export const LIVE_ROWS = 24;
@@ -85,6 +102,16 @@ export interface FarmStep {
   text: string;
   cost: string;
   time: string;
+}
+
+/** The farm economics of one row: the plan's sunk cost against the launch slice its capital is a share of. */
+export interface FarmEconomics {
+  capitalUsd: number;
+  gasUsd: number;
+  totalCostUsd: number;
+  prorataValueUsd: number;
+  netUsd: number;
+  netRatio: number;
 }
 
 /** One row of board.json: the ranked board's row. */
@@ -103,15 +130,24 @@ export interface BoardRow {
   token_status: 'pre-token';
   age_days: number | null;
   implied_value_usd: number;
+  odds: number;
+  rank_low: number;
+  rank_high: number;
+  implied_low: number;
+  implied_high: number;
   model: {
     multiple: number;
     multiple_comps: number;
+    curve_value: number;
+    factor: number;
+    factor_comps: number;
     growth_pct: number;
     growth_multiplier: number;
     maturity_multiplier: number;
     age_days: number | null;
   };
   farm_steps: string[];
+  farm_economics: FarmEconomics;
 }
 
 /** The dashboard's compact view of one row, with farm plans generated in the page. */
@@ -127,10 +163,19 @@ export interface RadarRow {
   listed_at: string | null;
   age_days: number | null;
   implied_value_usd: number;
+  odds: number;
+  rank_low: number;
+  rank_high: number;
+  implied_low: number;
+  implied_high: number;
   multiple: number;
   multiple_comps: number;
+  curve_value: number;
+  factor: number;
+  factor_comps: number;
   growth_multiplier: number;
   maturity_multiplier: number;
+  farm_economics: FarmEconomics;
 }
 
 /** A live-token protocol: it already trades, so the board shows the market's own value, not a model's. */
@@ -144,12 +189,49 @@ export interface LiveRow {
   change_7d: number | null;
 }
 
-/** One category's calibrated multiple, for the model panel. */
-export interface CategoryMultiple {
+/** The size curve, for the model panel and the evidence section. */
+export interface SizeCurveView {
+  intercept: number;
+  slope: number;
+  r2: number;
+  residSd: number;
+  medianAbsResid: number;
+  n: number;
+  downweighted: number;
+}
+
+/** One category's factor on the size curve, for the model panel. */
+export interface CategoryFactorView {
   category: string;
-  multiple: number;
+  factor: number;
   comps: number;
-  raw_median: number | null;
+  rawLog: number;
+}
+
+/** The odds model's held-out evidence, for the evidence section. */
+export interface OddsValidationView {
+  aucRandom: number;
+  brierRandom: number;
+  aucTimeA: number;
+  brierTimeA: number;
+  aucTimeB: number;
+  brierTimeB: number;
+  n: number;
+  nPos: number;
+  nTrainA: number;
+  nTestA: number;
+  nTrainB: number;
+  nTestB: number;
+}
+
+/** One walk-forward fold of the size curve, for the evidence section. */
+export interface WalkForwardView {
+  cutoff: string;
+  nTrain: number;
+  nTest: number;
+  medianLogErr: number;
+  meanLogErr: number;
+  slope: number;
 }
 
 /** Everything the dashboard needs: the board, the live set, and the model it runs. */
@@ -163,8 +245,13 @@ export interface RadarData {
   board_size: number;
   early_size: number;
   live_size: number;
-  global_multiple: number;
-  multiples: CategoryMultiple[];
+  curve: SizeCurveView;
+  /** The live-token protocols the size curve was fit on, as [tvl_usd, mcap_usd] pairs, so the
+   * dashboard can draw the curve against its own evidence. */
+  curve_points: [number, number][];
+  factors: CategoryFactorView[];
+  odds_validation: OddsValidationView;
+  walkforward: WalkForwardView[];
   watchlist_slugs: string[];
   rows: RadarRow[];
   live: LiveRow[];
@@ -278,7 +365,12 @@ function bySlug(protocols: SnapshotProtocol[]): Map<string, SnapshotProtocol> {
 
 /** The protocols the board ranks, strongest first, with ranks 1..n. */
 export function buildBoard(snapshot: Snapshot, model: ModelConstants = MODEL): BoardRow[] {
-  const calibration = calibrateMultiples(snapshot, model);
+  const live = fitLive(snapshot);
+  const curve = fitSizeCurve(live);
+  const { factors, global } = categoryFactors(live, curve);
+  const liveRates = categoryLiveRates(snapshot);
+  const oddsRows = oddsDataset(snapshot);
+  const oddsModel = fitOdds(oddsRows, snapshot.as_of, liveRates);
   const index = bySlug(snapshot.protocols);
   const chosen = new Map<string, SnapshotProtocol>();
   // The watchlist is the floor: every slug, even one the snapshot no longer carries (it cannot,
@@ -294,9 +386,17 @@ export function buildBoard(snapshot: Snapshot, model: ModelConstants = MODEL): B
     .sort((a, b) => b.tvl_usd - a.tvl_usd || (a.slug < b.slug ? -1 : a.slug > b.slug ? 1 : 0));
   for (const p of early) chosen.set(p.slug, p);
 
-  const scored = [...chosen.values()].map((p) => {
-    const v = impliedValue(p, snapshot.as_of, calibration, model);
-    return { p, ...v };
+  const boardProtocols = [...chosen.values()];
+  // The bootstrap ranges: 200 resamples of the live comparables, refitting the curve and the
+  // factors each time, so every row carries the central 90% of its implied value and its rank.
+  const ranges = bootstrapRanges(snapshot, boardProtocols, live, model);
+  const scored = boardProtocols.map((p) => {
+    const v = impliedValue3(p, snapshot.as_of, curve, factors, global, model);
+    const odds = oddsOf(p, snapshot.as_of, liveRates, oddsModel);
+    const range = ranges.get(p.slug)!;
+    const economics = farmEconomics(p, v.age, v.implied);
+    const effectiveMultiple = p.tvl_usd > 0 ? round4((v.curveValue * v.factor) / p.tvl_usd) : 0;
+    return { p, ...v, odds, range, economics, effectiveMultiple };
   });
   scored.sort((a, b) => b.implied - a.implied || (a.p.slug < b.p.slug ? -1 : a.p.slug > b.p.slug ? 1 : 0));
   return scored.map((s, i) => ({
@@ -314,15 +414,26 @@ export function buildBoard(snapshot: Snapshot, model: ModelConstants = MODEL): B
     token_status: 'pre-token',
     age_days: s.age,
     implied_value_usd: s.implied,
+    odds: round4(s.odds),
+    rank_low: s.range.rankLow,
+    rank_high: s.range.rankHigh,
+    implied_low: s.range.impliedLow,
+    implied_high: s.range.impliedHigh,
     model: {
-      multiple: s.multiple,
+      multiple: s.effectiveMultiple,
       multiple_comps: s.comps,
+      // Full precision, not rounded: the dashboard recomputes the implied value from these
+      // two numbers, so rounding either of them would make the recompute disagree with the board.
+      curve_value: s.curveValue,
+      factor: s.factor,
+      factor_comps: s.comps,
       growth_pct: s.growthPct,
       growth_multiplier: round4(s.growthMult),
       maturity_multiplier: round4(s.maturityMult),
       age_days: s.age,
     },
     farm_steps: farmSteps(s.p, s.age).map(stepText),
+    farm_economics: s.economics,
   }));
 }
 
@@ -480,22 +591,33 @@ export function radarRow(row: BoardRow): RadarRow {
     listed_at: row.listed_at,
     age_days: row.age_days,
     implied_value_usd: row.implied_value_usd,
+    odds: row.odds,
+    rank_low: row.rank_low,
+    rank_high: row.rank_high,
+    implied_low: row.implied_low,
+    implied_high: row.implied_high,
     multiple: row.model.multiple,
     multiple_comps: row.model.multiple_comps,
+    curve_value: row.model.curve_value,
+    factor: row.model.factor,
+    factor_comps: row.model.factor_comps,
     growth_multiplier: row.model.growth_multiplier,
     maturity_multiplier: row.model.maturity_multiplier,
+    farm_economics: row.farm_economics,
   };
 }
 
 /** Everything the dashboard renders, from the snapshot. */
 export function buildRadar(snapshot: Snapshot, model: ModelConstants = MODEL): { board: BoardRow[]; radar: RadarData } {
   const board = buildBoard(snapshot, model);
-  const calibration = calibrateMultiples(snapshot, model);
-  const live = liveRows(snapshot);
+  const live = fitLive(snapshot);
+  const curve = fitSizeCurve(live);
+  const { factors, global } = categoryFactors(live, curve);
+  const liveRowsList = liveRows(snapshot);
   const early = board.filter((r) => !snapshot.watchlist.includes(r.slug)).length;
-  const multiples: CategoryMultiple[] = [...calibration.byCategory.entries()]
-    .map(([category, v]) => ({ category, multiple: round4(v.multiple), comps: v.comps, raw_median: v.raw === null ? null : round4(v.raw) }))
-    .sort((a, b) => b.multiple - a.multiple || (a.category < b.category ? -1 : a.category > b.category ? 1 : 0));
+  const oddsRows = oddsDataset(snapshot);
+  const oddsValidation = evaluateOdds(snapshot, oddsRows);
+  const walkforward = walkForwardCurve(snapshot, live);
   const radar: RadarData = {
     as_of: snapshot.as_of,
     source: snapshot.source,
@@ -505,12 +627,30 @@ export function buildRadar(snapshot: Snapshot, model: ModelConstants = MODEL): {
     watchlist_size: snapshot.watchlist.length,
     board_size: board.length,
     early_size: early,
-    live_size: live.length,
-    global_multiple: round4(calibration.global),
-    multiples,
+    live_size: liveRowsList.length,
+    curve: {
+      intercept: curve.intercept,
+      slope: curve.slope,
+      r2: curve.r2,
+      residSd: curve.residSd,
+      medianAbsResid: curve.medianAbsResid,
+      n: curve.n,
+      downweighted: curve.downweighted,
+    },
+    curve_points: live.map((p) => [p.tvl_usd, p.mcap_usd] as [number, number]),
+    factors: factors.map((f) => ({ category: f.category, factor: f.factor, comps: f.comps, rawLog: f.rawLog })),
+    odds_validation: oddsValidation,
+    walkforward: walkforward.map((w) => ({
+      cutoff: w.cutoff,
+      nTrain: w.nTrain,
+      nTest: w.nTest,
+      medianLogErr: w.medianLogErr,
+      meanLogErr: w.meanLogErr,
+      slope: w.slope,
+    })),
     watchlist_slugs: snapshot.watchlist,
     rows: board.map(radarRow),
-    live,
+    live: liveRowsList,
   };
   return { board, radar };
 }
