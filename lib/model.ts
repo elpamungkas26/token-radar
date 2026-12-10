@@ -1,4 +1,4 @@
-// Token Radar's model, radar-3: one snapshot of the protocol universe in, one ranked board out.
+// Token Radar's model, radar-4: one snapshot of the protocol universe in, one ranked board out.
 //
 // The board covers every slug in the snapshot's watchlist (the floor, never a ceiling) and adds
 // every rankable pre-token protocol below the watchlist floor: the early rows the radar exists to
@@ -21,25 +21,34 @@
 // Each row also carries peer odds (a logistic model of which protocols already have a token),
 // a bootstrap rank and implied-value range (200 resamples of the live comparables), and
 // pro-rata farm economics (the launch slice its capital is a share of, against the plan's
-// gas). The evidence — the curve's fit, the odds' held-out AUC and Brier, and the
-// walk-forward error — is computed from the snapshot at run time and shown on the dashboard,
+// gas), plus a net per hour and a T-bill verdict (radar-4). The evidence — the curve's fit,
+// the odds' held-out AUC and Brier, the walk-forward error, a placebo test and an ablation
+// test (radar-4) — is computed from the snapshot at run time and shown on the dashboard,
 // so the board's own working is visible. The constants are stated in the dashboard, and the
-// page recomputes every row from the same figures.
+// page recomputes every row from the same figures and refits the curve in the browser.
 
 import {
   bootstrapRanges,
   categoryFactors,
   categoryLiveRates,
-  evaluateOdds,
   farmEconomics,
   fitLive,
-  fitOdds,
   fitSizeCurve,
   impliedValue3,
   oddsDataset,
-  oddsOf,
   walkForwardCurve,
 } from './radar3.ts';
+import {
+  ablationTest,
+  evaluateOdds4,
+  extendFarmEconomics,
+  farmSteps10Text,
+  fitOdds4,
+  oddsOf4,
+  placeboTest,
+  type AblationResult,
+  type PlaceboResult,
+} from './radar4.ts';
 
 /** The snapshot's protocol entry: exactly the ten fields the sealed input carries. */
 export interface SnapshotProtocol {
@@ -92,7 +101,7 @@ export const MODEL: ModelConstants = {
 };
 
 /** The model's version label: the dashboard names it. */
-export const MODEL_VERSION = 'radar-3';
+export const MODEL_VERSION = 'radar-4';
 
 /** How many live-token protocols the Live token view carries, by market cap. */
 export const LIVE_ROWS = 24;
@@ -104,7 +113,8 @@ export interface FarmStep {
   time: string;
 }
 
-/** The farm economics of one row: the plan's sunk cost against the launch slice its capital is a share of. */
+/** The farm economics of one row: the plan's sunk cost against the launch slice its capital is a share of,
+ * plus the net per hour of active work and the T-bill verdict (radar-4). */
 export interface FarmEconomics {
   capitalUsd: number;
   gasUsd: number;
@@ -112,6 +122,11 @@ export interface FarmEconomics {
   prorataValueUsd: number;
   netUsd: number;
   netRatio: number;
+  netPerHourUsd: number;
+  activeHours: number;
+  tbillReturnUsd: number;
+  tbillVerdict: 'beats' | 'below';
+  holdDays: number;
 }
 
 /** One row of board.json: the ranked board's row. */
@@ -245,13 +260,19 @@ export interface RadarData {
   board_size: number;
   early_size: number;
   live_size: number;
+  /** The number of protocols in the snapshot, so the dashboard can state its coverage. */
+  protocol_count: number;
   curve: SizeCurveView;
   /** The live-token protocols the size curve was fit on, as [tvl_usd, mcap_usd] pairs, so the
-   * dashboard can draw the curve against its own evidence. */
+   * dashboard can draw the curve against its own evidence and refit it in the browser. */
   curve_points: [number, number][];
   factors: CategoryFactorView[];
   odds_validation: OddsValidationView;
   walkforward: WalkForwardView[];
+  /** The placebo test (radar-4): what the metrics fall to when the target is shuffled. */
+  placebo: PlaceboResult;
+  /** The ablation test (radar-4): one term out at a time, re-scored on the same held-out folds. */
+  ablation: AblationResult;
   watchlist_slugs: string[];
   rows: RadarRow[];
   live: LiveRow[];
@@ -370,7 +391,7 @@ export function buildBoard(snapshot: Snapshot, model: ModelConstants = MODEL): B
   const { factors, global } = categoryFactors(live, curve);
   const liveRates = categoryLiveRates(snapshot);
   const oddsRows = oddsDataset(snapshot);
-  const oddsModel = fitOdds(oddsRows, snapshot.as_of, liveRates);
+  const oddsModel = fitOdds4(oddsRows, snapshot.as_of, liveRates);
   const index = bySlug(snapshot.protocols);
   const chosen = new Map<string, SnapshotProtocol>();
   // The watchlist is the floor: every slug, even one the snapshot no longer carries (it cannot,
@@ -392,9 +413,9 @@ export function buildBoard(snapshot: Snapshot, model: ModelConstants = MODEL): B
   const ranges = bootstrapRanges(snapshot, boardProtocols, live, model);
   const scored = boardProtocols.map((p) => {
     const v = impliedValue3(p, snapshot.as_of, curve, factors, global, model);
-    const odds = oddsOf(p, snapshot.as_of, liveRates, oddsModel);
+    const odds = oddsOf4(p, snapshot.as_of, liveRates, oddsModel);
     const range = ranges.get(p.slug)!;
-    const economics = farmEconomics(p, v.age, v.implied);
+    const economics = extendFarmEconomics(farmEconomics(p, v.age, v.implied), v.age);
     const effectiveMultiple = p.tvl_usd > 0 ? round4((v.curveValue * v.factor) / p.tvl_usd) : 0;
     return { p, ...v, odds, range, economics, effectiveMultiple };
   });
@@ -432,7 +453,7 @@ export function buildBoard(snapshot: Snapshot, model: ModelConstants = MODEL): B
       maturity_multiplier: round4(s.maturityMult),
       age_days: s.age,
     },
-    farm_steps: farmSteps(s.p, s.age).map(stepText),
+    farm_steps: farmSteps10Text(s.p, s.age, s.economics),
     farm_economics: s.economics,
   }));
 }
@@ -616,8 +637,10 @@ export function buildRadar(snapshot: Snapshot, model: ModelConstants = MODEL): {
   const liveRowsList = liveRows(snapshot);
   const early = board.filter((r) => !snapshot.watchlist.includes(r.slug)).length;
   const oddsRows = oddsDataset(snapshot);
-  const oddsValidation = evaluateOdds(snapshot, oddsRows);
+  const oddsValidation = evaluateOdds4(snapshot, oddsRows);
   const walkforward = walkForwardCurve(snapshot, live);
+  const placebo = placeboTest(snapshot);
+  const ablation = ablationTest(snapshot);
   const radar: RadarData = {
     as_of: snapshot.as_of,
     source: snapshot.source,
@@ -628,6 +651,7 @@ export function buildRadar(snapshot: Snapshot, model: ModelConstants = MODEL): {
     board_size: board.length,
     early_size: early,
     live_size: liveRowsList.length,
+    protocol_count: snapshot.protocols.length,
     curve: {
       intercept: curve.intercept,
       slope: curve.slope,
@@ -648,6 +672,8 @@ export function buildRadar(snapshot: Snapshot, model: ModelConstants = MODEL): {
       meanLogErr: w.meanLogErr,
       slope: w.slope,
     })),
+    placebo,
+    ablation,
     watchlist_slugs: snapshot.watchlist,
     rows: board.map(radarRow),
     live: liveRowsList,
