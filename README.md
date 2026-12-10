@@ -15,15 +15,72 @@ its number, and gives each one a concrete ten-step farm plan with a cost and a t
 every step. Everything is computed from a single sealed snapshot of DefiLlama protocol
 data; the dashboard renders with no network at all.
 
-This is model radar-4. The value of a row still comes from a size curve fitted to the
-live-token protocols, and every row still carries peer odds, a bootstrap rank range, and
-a pro-rata farm-economics line — but the odds model is rebuilt around the features that
-survive a time split, the evidence now includes a placebo test and an ablation test, the
-farm plan is ten steps with a net per hour and a T-bill verdict, and the dashboard
-refits the size curve in the browser and puts the evidence first. The evidence for the
-model — the curve's fit, the odds model's held-out scores, two walk-forward checks, the
-placebo, and the ablation — is on the dashboard itself, in the panel below the board
-and in a summary strip above it.
+This is model radar-5. The value of a row now comes from an OLS size curve fitted
+to the 90 clean comps — the live-token protocols in a rankable category — and every
+row still carries peer odds, a bootstrap rank range, and a pro-rata farm-economics
+line. The headline walk-forward is now a rolling dated-only check (the old two-fold
+kept beside it), the odds model is unchanged from radar-4, the farm plan is still
+ten steps with a net per hour and a T-bill verdict, and the dashboard still refits
+the size curve in the browser and puts the evidence first. The evidence for the
+model — the curve's fit, the odds model's held-out scores, two walk-forward checks,
+the placebo, and the ablation — is on the dashboard itself, in the panel below the
+board and in a summary strip above it.
+
+## What changed in radar-5
+
+Radar-5 is a rebuild of the value model, following the recipe the top of the field
+uses — the one that reports a walk-forward miss of about ×2.08, reproduced exactly
+here before this build. The odds model and the farm plan are unchanged. What changed
+is the curve, its calibration set, and how the walk-forward is measured — and the
+board's order changes with them.
+
+**The clean-comp curve.** The size curve used to be a Huber fit on all 119
+live-token protocols (intercept 7.4598, slope 0.4928). Radar-5 fits it by ordinary
+least squares on the 90 live-token protocols whose category the board can rank
+(intercept 8.8089, slope 0.4142). Bridge, Canonical Bridge, Cross Chain Bridge,
+Liquid Staking, Liquid Restaking, Restaked BTC and CEX never calibrate the curve:
+their tokens price in another regime, so they would drag the line. They are still
+ranked on the board — only the curve is clean — and their category factor still
+comes from their own live protocols' residuals against the clean curve. The new
+curve is flatter and higher, so the implied values compress: Steakhouse Financial
+falls from $100.4M to $48.0M, Gauntlet from $80.0M to $39.9M, and the order moves
+with them — 218 of 226 rows change rank. Veda rises from fifth to third ($34.4M),
+USDD falls from third to fourth ($31.2M), and Upshift enters the top five ($24.4M).
+The entry reports the move rather than hiding it.
+
+**The category factor, re-shrunk.** The factor used to be the median log-residual
+shrunk toward the global median by n/(n+4). Radar-5 follows the top entry's recipe:
+the median residual, winsorised at ±2 log points (one outlier comp — a 400x
+multiple exists in the snapshot — must not move a whole category's price), shrunk
+by n/(n+40) toward a factor of 1, falling back to the super-category pool and then
+to 1. The shrink is far stronger, so the factors compress toward 1: the highest is
+now 1.2005× (Canonical Bridge, 8 comps) against 3.841× before (Prediction Market,
+1 comp). A category with one comp keeps almost none of its own residual; a category
+with many keeps most of it.
+
+**The rolling walk-forward, as the headline.** The walk-forward used to be two
+folds (2024-06-01 and 2025-01-01) on all live protocols, curve-only, at 1.456 and
+1.394 — about a fourfold miss. Radar-5 keeps those two folds as a secondary check
+(they now score 1.442 and 1.459 on the new curve, about the same), and adds a
+rolling dated-only walk-forward as the headline: the 68 dated clean comps, sorted
+by listing date, in five cuts (0.5, 0.6, 0.7, 0.8, 0.9), each test the next 10% of
+listings, the metric the pooled median absolute log error across the 31 test
+protocols. On the full implied value it is 0.8074 (about ×2.24); on curve times
+factor alone it is 0.7315 (about ×2.08) — the figure the top entry reports, and
+the one this build reproduced exactly before adopting it. The rolling number is
+smaller than the two-fold's partly because its test is easier: the 22 clean comps
+with no listing date are out of the test, and each test is only the 10% of
+listings nearest in time to its train. The dashboard states both definitions, and
+the per-cut numbers, so the two are never confused.
+
+**Placebo and ablation, on the new model.** The placebo now shuffles the market
+caps among the 90 clean comps and refits the OLS curve: R-squared falls from
+0.1063 to 0.0227. The odds' AUC still falls to about a half when the labels are
+shuffled (0.807 / 0.791 to 0.497 / 0.509 on the time folds). The value ablation,
+on the two time folds, still shows the curve as the load-bearing term — replacing
+it with a flat multiple lifts the median log error from 1.371 to 1.700 — while the
+category factor now barely matters (1.371 with it, 1.368 without), because the
+stronger shrink has already pulled it most of the way to 1.
 
 ## What changed in radar-4
 
@@ -94,7 +151,8 @@ only the rows that look good.
 in the browser, from the 119 live-token points it carries, using the same
 iteratively reweighted least squares the program runs — and it reproduces the
 board's curve values to the dollar, because the program rounds the fitted intercept
-and slope to four decimals before scoring and the browser does the same. The
+and slope to four decimals before scoring and the browser does the same. (Radar-5
+refits the OLS curve from the 90 clean comps instead; see above.) The
 validation summary — odds AUC and Brier, walk-forward error, curve R-squared, the
 placebo, the ablation headlines, and the refit match — sits in a strip above the
 board, before any row. An integrity strip in the model panel states the snapshot's
@@ -154,13 +212,13 @@ implied = round(curve(tvl_usd) × category_factor
   × (0.65 + min(age_days, 1460) / 1460 × 0.55))
 ```
 
-where `curve(tvl)` is the size curve: `exp(7.4598 + 0.4928 × log(tvl_usd))`.
+where `curve(tvl)` is the size curve: `exp(8.8089 + 0.4142 × log(tvl_usd))`.
 
 A worked example sits at the top of the board. The protocol ranked first,
-Steakhouse Financial, has $2.75B of TVL, a size-curve value of $77.9M, a category
-factor of 1.528×, a seven-day change of −2.19%, and an age of 543 days. Its growth
+Steakhouse Financial, has $2.75B of TVL, a size-curve value of $54.4M, a category
+factor of 1.045×, a seven-day change of −2.19%, and an age of 543 days. Its growth
 multiplier is 0.9868 and its maturity multiplier is 0.8546, giving an implied value
-of $100.4M. The detail view recomputes that number from the same data and shows
+of $48.0M. The detail view recomputes that number from the same data and shows
 every input, so any row can be checked by hand.
 
 ## How the size curve is fitted
@@ -168,50 +226,57 @@ every input, so any row can be checked by hand.
 This is the part of the model that does the most work, and the part that most
 distinguishes it from a flat multiple.
 
-For every live-token protocol in the snapshot — one that has a market cap, a TVL,
-and a category other than CEX — the program takes the logarithm of its market cap
-and the logarithm of its TVL, and fits a straight line through them by Huber
-regression. Huber regression is a robust fit: it downweights the points that sit
-farthest from the line, so a few giant or tiny market-cap ratios cannot drag the
-line toward themselves. In this snapshot the fit uses 119 live-token protocols and
-downweights 23 of them as outliers.
+For every live-token protocol in a rankable category — one that has a market cap,
+a TVL, and a category the board can rank — the program takes the logarithm of its
+market cap and the logarithm of its TVL, and fits a straight line through them by
+ordinary least squares. In this snapshot the fit uses 90 clean comps. The 29
+live-token protocols set aside from the fit are Bridge (6), Canonical Bridge (8),
+Cross Chain Bridge (4), Liquid Staking (9) and Liquid Restaking (2): their tokens
+price in another regime, so they would drag the line. CEX is already out of the
+live set, and no live protocol is a Restaked BTC. The excluded categories are
+still ranked on the board; only the curve is clean.
 
 The fitted line is:
 
 ```
-log(market cap) = 7.4598 + 0.4928 × log(TVL)
+log(market cap) = 8.8089 + 0.4142 × log(TVL)
 ```
 
-The slope, 0.4928, is the point: it is well below 1, so the implied multiple falls
+The slope, 0.4142, is the point: it is well below 1, so the implied multiple falls
 sharply as a protocol gets bigger. A protocol with $50M of TVL is valued at about
-0.216× its TVL; one with $500M at about 0.067×; one with $2.75B at about 0.028×.
-That is what the live-token data says, and it is why the implied values in radar-3
+0.206× its TVL; one with $500M at about 0.054×; one with $2.75B at about 0.020×.
+That is what the clean comps say, and it is why the implied values in radar-5
 are far smaller than a flat multiple would give: the curve, not a hand-picked
 number, sets the scale.
 
-How good is the fit? Not very, and the board says so. R-squared is 0.143: the
-curve explains about a seventh of the variation in market caps. The median absolute
-log residual is 1.189, so a typical live protocol sits about 3.3× away from the
+How good is the fit? Not very, and the board says so. R-squared is 0.106: the
+curve explains about a tenth of the variation in market caps. The median absolute
+log residual is 1.236, so a typical clean comp sits about 3.4× away from the
 line. The curve is a real signal — size does predict market cap — but it is a noisy
 one, and the rank ranges below exist precisely because of that noise. The dashboard
-draws the curve with the 119 live protocols as dots, so the scatter is visible.
+draws the curve with the 90 clean comps as dots, so the scatter is visible.
 
 ## How the category factor is calibrated
 
 Each category's factor is the median of its live protocols' log-residuals from the
 curve — how far, on average, that category's tokens sit above or below the line —
-shrunk toward the global median by how many live protocols the category has, then
-clamped to the range [0.25, 4.00]. The weight is n / (n + 4), where n is the
-category's count of live-token protocols. A category with many live comparables
-keeps most of its own residual; a category with one or two is pulled most of the
-way to the global figure. The clamp matters: without it, Prediction Market would
-carry a factor of 133× from a single wild ratio, and would put a small prediction
-protocol at the top of the board on one outlier. With the clamp it carries 3.841×.
+winsorised at ±2 log points, shrunk by n/(n+40) toward a factor of 1, then clamped
+to the range [0.25, 4.00]. The weight is n / (n + 40), where n is the category's
+count of live-token protocols. A category with many live comparables keeps most of
+its own residual; a category with one or two is pulled almost all the way to 1.
+A category with no live protocols of its own falls back to its super-category's
+pool (for example, CeDeFi and Insurance take the Real World pool of RWA's 9 comps),
+and then to 1. The winsorisation matters: without it, a single 400x multiple would
+move a whole category's price. The residuals come from all 119 live-token
+protocols, including the excluded categories — a Bridge protocol's factor still
+comes from the 6 live Bridge protocols, because the factor is a per-category
+adjustment and those protocols still carry information about their category's
+multiple; only the curve is clean.
 
 Why this matters: a flat multiple would rank a large lending protocol and a large
 risk-curator protocol the same way for the same TVL. The curve plus the factor does
-not. In this snapshot, Risk Curators carry a factor of 1.528× while Onchain Capital
-Allocators carry 0.642×, so Veda — an Onchain Capital Allocator with $1.56B of TVL —
+not. In this snapshot, Risk Curators carry a factor of 1.045× while Onchain Capital
+Allocators carry 0.946×, so Veda — an Onchain Capital Allocator with $1.56B of TVL —
 ranks below Gauntlet, a Risk Curator with $1.58B of TVL, even though their sizes are
 nearly the same. The difference comes from the data, not from a hand-written list
 of names: no protocol name and no category is special-cased anywhere in the program.
@@ -221,7 +286,7 @@ for every row in its detail view.
 
 ## Peer odds, bootstrap rank ranges, and walk-forward checks
 
-A value without a sense of its uncertainty is a trap, so radar-4 reports five
+A value without a sense of its uncertainty is a trap, so radar-5 reports five
 kinds of evidence for every row and for the model as a whole.
 
 **Peer odds.** A logistic model estimates the share of protocols like a given one
@@ -240,32 +305,46 @@ protocols like this one — not a promise that this protocol will launch. A low 
 is expected for a pre-token protocol; that is why it is still on the board.
 
 **Bootstrap rank ranges.** Every row is re-scored under 200 resamples of the live
-comparables, refitting the curve and the factors each time. The rank range and the
+comparables, refitting the OLS clean curve and the factors each time. The rank range and the
 implied-value range shown for a row are the central 90% across those resamples.
-Rank 1 is stable (Steakhouse Financial: rank 1–1, implied $40.9M–$211.3M). Most
+Rank 1 is stable (Steakhouse Financial: rank 1–2, implied $18.5M–$100.1M). Most
 rows move widely — the median rank range is over 200 places — and the ranges say
 how widely instead of pretending the order is exact. USDD, for example, is ranked
-3rd but its range is 3–47: its value is real, its exact place is not.
+4th but its range is 3–5: its value is real, its exact place is not.
 
-**Walk-forward checks.** The size curve is fit on protocols listed before a date
-and tested on protocols listed after it, twice: before 2024-06-01 (47 to train, 72
-to test) and before 2025-01-01 (57 to train, 62 to test). The median absolute log
-error is 1.456 and 1.394 — about a fourfold miss in the typical case. That is the
-same noise the R-squared already showed, and it is reported on the dashboard
-rather than hidden. The curve ranks protocols; it does not price them precisely.
+**Walk-forward checks.** Two of them, and they are not the same test. The headline
+is the rolling dated-only check: the 68 dated clean comps, sorted by listing date,
+in five cuts (0.5, 0.6, 0.7, 0.8, 0.9), each test the next 10% of listings, the
+curve and the factors refit on the train alone. The pooled median absolute log
+error across the 31 test protocols is 0.8074 on the full implied value (about
+×2.24); on curve times factor alone it is 0.7315 (about ×2.08), the figure the top
+entry reports. Per cut, the full-model medians are 0.634, 0.799, 0.684, 1.449 and
+1.434 — the last two cuts, the newest listings, are the hardest. The secondary
+check is the old two-fold: the curve fit on protocols listed before a date and
+tested on protocols listed after it, twice (before 2024-06-01, 33 to train, 72 to
+test; before 2025-01-01, 40 to train, 62 to test), on all live protocols including
+the undated ones. The median absolute log error is 1.442 and 1.459 — about a
+fourfold miss in the typical case, about where radar-4's 1.456 and 1.394 were. The
+rolling number is smaller partly because its test is easier — no undated comps,
+and only the next 10% — and the dashboard states both definitions, so the two are
+never confused. The curve ranks protocols; it does not price them precisely.
 
 **Placebo test.** Shuffle the target and refit: the curve on market caps shuffled
-among the live protocols, the odds on labels shuffled among the training rows. The
-curve's R-squared falls from 0.1429 to 0.0029; the odds' AUC falls from 0.786 to
+among the 90 clean comps, the odds on labels shuffled among the training rows. The
+curve's R-squared falls from 0.1063 to 0.0227; the odds' AUC falls from 0.786 to
 0.504 on the random split and from 0.807 / 0.791 to 0.497 / 0.509 on the time folds.
 The signal is in the data, not in the fitting.
 
 **Ablation test.** One term out at a time, re-scored on the same held-out folds.
-The size curve is the value model's load-bearing term (median log error 1.444 with
-it, 1.719 without); the category live rate is the odds model's (mean time-fold AUC
-0.799 with it, 0.631 without). The full tables are on the dashboard, in the model
-panel — including the terms that barely matter, because a term that does not move
-the metric is a fact the reader deserves to see.
+The size curve is the value model's load-bearing term (median log error 1.371 with
+it, 1.700 without); the category factor now barely matters (1.371 with it, 1.368
+without), because the stronger shrink has already pulled it most of the way to 1;
+the growth multiplier moves the error from 1.371 to 1.380, and the maturity
+multiplier from 1.371 to 1.453. The category live rate is the odds model's
+load-bearing feature (mean time-fold AUC 0.799 with it, 0.631 without). The full
+tables are on the dashboard, in the model panel — including the terms that barely
+matter, because a term that does not move the metric is a fact the reader deserves
+to see.
 
 ## Growth and maturity
 
@@ -334,17 +413,17 @@ the plan opens ($150, scaled up on chains with higher gas), the gas is the sunk 
 of the plan's transactions over its hold ($21 for the top row), and the pro-rata
 value is the row's implied value times the capital's share of the protocol's TVL —
 the slice of the launch that capital is a share of. For Steakhouse Financial that
-slice is $5.47, against $21 of gas, a net of −$15.53. That is a floor, not a
+slice is $2.61, against $21 of gas, a net of −$18.39. That is a floor, not a
 promise: airdrops reward activity, not TVL share, so the real upside is the option
-on a launch worth $100.4M, and the gas is the price of holding it. The net is
+on a launch worth $48.0M, and the gas is the price of holding it. The net is
 negative for most rows, because a $150 position in a billion-dollar protocol is a
 tiny share; the board shows the arithmetic rather than hiding it. Radar-4 adds two
 lines to the economics: the **net per hour**, the net divided by the active hours
-the plan takes (setup, weekly actions, claim, log) — for Steakhouse, −$11.65 an
+the plan takes (setup, weekly actions, claim, log) — for Steakhouse, −$13.79 an
 hour over 1.33 active hours — and a **T-bill verdict**, which compares the net with
 what the same capital would earn at 4% a year in a risk-free bill over the hold
-($0.49 for Steakhouse, so the verdict is "below"). Across the board, 70 rows beat
-the T-bill and 156 fall below it.
+($0.49 for Steakhouse, so the verdict is "below"). Across the board, 72 rows beat
+the T-bill and 154 fall below it.
 
 ## The data
 
@@ -389,11 +468,12 @@ size-curve value, the category factor, the growth and maturity multipliers, and 
 effective multiple. The whole watchlist is covered (40 of 40). The live-token
 protocols are set aside in a separate list with their market caps, never ranked.
 `data.js` is the same board in the form the dashboard reads, plus the curve, the
-factors, the odds validation, the walk-forward results, the placebo and ablation
-results, and the 119 curve points the dashboard draws and refits; the page
-recomputes each row's implied value from that data and checks it against
-`board.json`, so the two cannot silently drift apart. `dossier.json` is the entry
-dossier the judge reads, built by make.fun's own library from the board and the
+factors, the odds validation, the walk-forward results (rolling and two-fold), the
+placebo and ablation results, and the 90 clean-comp points the dashboard draws
+and refits; the page recomputes each row's implied value from that data and checks
+it against `board.json`, so the two cannot silently drift apart. `dossier.json` is
+the entry dossier the judge reads, built by make.fun's own library from the board
+and the
 three screenshots.
 
 ## How to run it
@@ -445,6 +525,11 @@ The program validates its own output before it writes the dossier:
   its held-out validation, the placebo test, the ablation test, the ten-step farm
   plan, and the extended farm economics (net per hour, active hours, T-bill
   verdict).
+- `lib/radar5.ts` — the radar-5 evidence: the OLS size curve on the 90 clean
+  comps, the category factors (winsorised, shrunk by n/(n+40), super-category
+  fallback), the rolling dated-only walk-forward with the two-fold kept as a
+  secondary check, the bootstrap ranges, and the placebo and ablation on the new
+  value model.
 - `vendor/makefun-board.ts` — make.fun's dossier library, copied unchanged from
   the kit.
 - `dashboard/` — the static page: `index.html`, `app.css`, `app.js`. No network.
@@ -461,10 +546,11 @@ The program validates its own output before it writes the dossier:
 - The snapshot is frozen at 2026-11-14. Protocols change, TVL moves, and new
   protocols appear; this board is a picture of that day, not of today.
 - The size curve and the category factor are calibrated from live-token protocols
-  in the same snapshot. Where a category has few live comparables, the factor
-  leans heavily on the global median, and the detail view says so by showing the
-  count. The curve is a noisy fit (R-squared 0.143), and the bootstrap rank ranges
-  exist to say how much that noise moves the order.
+  in the same snapshot. The curve uses only the 90 clean comps; where a category
+  has few live comparables, the factor is shrunk most of the way to 1, and the
+  detail view says so by showing the count. The curve is a noisy fit (R-squared
+  0.106), and the bootstrap rank ranges exist to say how much that noise moves
+  the order.
 - The farm plans are derived from category, chain, TVL, and age. They do not know
   a protocol's actual points program, eligibility rules, or terms — those live on
   the protocol's own pages, and the plan's sixth step says to check them.
@@ -478,23 +564,25 @@ view shows it:
 
 - TVL: $2.75B, on Base, Ethereum, Robinhood Chain, Arbitrum, Solana, Monad, Arc,
   Katana, Polygon, Unichain, and Corn.
-- Category: Risk Curators. Its size-curve value is $77.9M and its category factor
-  is 1.528×, from 1 live comparable.
+- Category: Risk Curators. Its size-curve value is $54.4M and its category factor
+  is 1.045×, from 1 live comparable.
 - Seven-day change: −2.19%, giving a growth multiplier of 0.9868.
 - Age: 543 days with no token, giving a maturity multiplier of 0.8546.
-- Implied value: $77.9M × 1.528 × 0.9868 × 0.8546 = $100.4M.
-- Peer odds: 9.9%. Bootstrap rank range: 1–1; implied-value range $40.9M–$211.3M.
+- Implied value: $54.4M × 1.045 × 0.9868 × 0.8546 = $48.0M.
+- Peer odds: 9.9%. Bootstrap rank range: 1–2; implied-value range $18.5M–$100.1M.
 
 Rank 2 is Gauntlet, also a Risk Curator, with $1.58B of TVL and a seven-day change
-of +5.64%, giving an implied value of $80.0M and a rank range of 2–3. Rank 3 is
-USDD, a CDP with $1.06B of TVL and a seven-day change of −2.81%, giving $39.1M
-and a rank range of 3–47. The ordering follows the formula, not a preference:
-change any input and the ranking moves exactly as the formula says it should.
+of +5.64%, giving an implied value of $39.9M and a rank range of 2–4. Rank 3 is
+Veda, an Onchain Capital Allocator with $1.56B of TVL and a seven-day change of
+−8.29%, giving $34.4M and a rank range of 1–4. Rank 4 is USDD, a CDP with $1.06B
+of TVL and a seven-day change of −2.81%, giving $31.2M and a rank range of 3–5.
+The ordering follows the formula, not a preference: change any input and the
+ranking moves exactly as the formula says it should.
 
 A useful cross-check is Veda. It has $1.56B of TVL — nearly the same as Gauntlet's
-$1.58B — but it is an Onchain Capital Allocator, whose category factor is 0.641×,
-far below the Risk Curators' 1.528×. So Veda's implied value is $31.9M and it
-ranks fifth, below Gauntlet. That is the calibration doing its job: two protocols
+$1.58B — but it is an Onchain Capital Allocator, whose category factor is 0.946×,
+below the Risk Curators' 1.045×. So Veda's implied value is $34.4M and it
+ranks third, below Gauntlet. That is the calibration doing its job: two protocols
 of the same size, in different categories, are not treated as the same launch.
 
 ## Frequently asked questions

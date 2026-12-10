@@ -1,16 +1,18 @@
-// Token Radar, radar-4 (Node 22, standard library only).
+// Token Radar, radar-5 (Node 22, standard library only).
 //
 // The program reads the sealed snapshot from /input/snapshot.json (or --input <file|dir>),
-// scores every pre-token protocol with the model in lib/model.ts, lib/radar3.ts and lib/radar4.ts,
-// writes the ranked board to /output/board.json, writes the dashboard's data beside the page as data.js,
-// and copies this repository's dashboard/ and screenshots/ to /output. Last, it writes
-// /output/dossier.json, the summary the judge reads, with the vendored make.fun library.
+// scores every pre-token protocol with the model in lib/model.ts, lib/radar3.ts, lib/radar4.ts
+// and lib/radar5.ts, writes the ranked board to /output/board.json, writes the dashboard's
+// data beside the page as data.js, and copies this repository's dashboard/ and screenshots/
+// to /output. Last, it writes /output/dossier.json, the summary the judge reads, with the
+// vendored make.fun library.
 //
 // The dashboard is a static page, no framework and no network: dashboard/index.html,
 // dashboard/app.css and dashboard/app.js read /output/data.js, which this program writes from
-// the same board, so the page and the board can never disagree. The model is radar-4: a Huber
-// size curve of log market cap on log TVL, a category factor on that curve, peer odds from a
-// five-feature logistic model, bootstrap rank ranges, walk-forward evidence, a placebo test
+// the same board, so the page and the board can never disagree. The model is radar-5: an OLS
+// size curve of log market cap on log TVL fit on the 90 clean comps, a category factor on that
+// curve, peer odds from a five-feature logistic model, bootstrap rank ranges, a rolling
+// walk-forward (dated only) with the old two-fold kept as a secondary check, a placebo test
 // and an ablation test, all fitted on the snapshot's own live-token protocols at run time.
 //
 // Outside the grader's container, MAKEFUN_OUTPUT_DIR stands in for /output:
