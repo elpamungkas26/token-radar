@@ -1,4 +1,4 @@
-// Token Radar's model, radar-4: one snapshot of the protocol universe in, one ranked board out.
+// Token Radar's model, radar-5: one snapshot of the protocol universe in, one ranked board out.
 //
 // The board covers every slug in the snapshot's watchlist (the floor, never a ceiling) and adds
 // every rankable pre-token protocol below the watchlist floor: the early rows the radar exists to
@@ -8,10 +8,14 @@
 //
 // Implied value follows only from the snapshot's own figures, through a fitted size curve:
 //
-//   curve      log(market cap) = a + b log(TVL), fit robustly (Huber) on the live-token
-//              protocols, so a few giant ratios cannot drag the line.
+//   curve      log(market cap) = a + b log(TVL), fit by OLS on the 90 live-token
+//              protocols in a rankable category — Bridge, Liquid Staking and the
+//              rest never calibrate it, because their tokens price in another
+//              regime. The excluded categories are still ranked; only the curve
+//              is clean.
 //   factor     the category's factor on the curve: the median of its live protocols'
-//              log-residuals, shrunk toward the global median and clamped to [0.25, 4.00].
+//              winsorised log-residuals, shrunk by n/(n+40) toward a factor of 1,
+//              falling back to the super-category pool and then to 1.
 //   base       = curve value for the protocol's TVL, times its category factor
 //   growth     = clamp(change_7d, -60, 120) per cent
 //   growthMult = 1 + (growth / 100) x GROWTH_WEIGHT
@@ -22,33 +26,39 @@
 // a bootstrap rank and implied-value range (200 resamples of the live comparables), and
 // pro-rata farm economics (the launch slice its capital is a share of, against the plan's
 // gas), plus a net per hour and a T-bill verdict (radar-4). The evidence — the curve's fit,
-// the odds' held-out AUC and Brier, the walk-forward error, a placebo test and an ablation
-// test (radar-4) — is computed from the snapshot at run time and shown on the dashboard,
+// the odds' held-out AUC and Brier, the walk-forward errors (a rolling dated-only one as the
+// headline and the old two-fold as a secondary check), a placebo test and an ablation
+// test — is computed from the snapshot at run time and shown on the dashboard,
 // so the board's own working is visible. The constants are stated in the dashboard, and the
 // page recomputes every row from the same figures and refits the curve in the browser.
 
 import {
-  bootstrapRanges,
-  categoryFactors,
   categoryLiveRates,
   farmEconomics,
   fitLive,
-  fitSizeCurve,
   impliedValue3,
   oddsDataset,
-  walkForwardCurve,
 } from './radar3.ts';
 import {
-  ablationTest,
   evaluateOdds4,
   extendFarmEconomics,
   farmSteps10Text,
   fitOdds4,
   oddsOf4,
-  placeboTest,
   type AblationResult,
   type PlaceboResult,
 } from './radar4.ts';
+import {
+  ablationTest5,
+  bootstrapRanges5,
+  categoryFactors5,
+  fitLive5,
+  fitSizeCurveOLS,
+  NON_CALIBRATING_CATEGORIES,
+  placeboTest5,
+  rollingWalkForward5,
+  walkForwardCurve5,
+} from './radar5.ts';
 
 /** The snapshot's protocol entry: exactly the ten fields the sealed input carries. */
 export interface SnapshotProtocol {
@@ -101,7 +111,7 @@ export const MODEL: ModelConstants = {
 };
 
 /** The model's version label: the dashboard names it. */
-export const MODEL_VERSION = 'radar-4';
+export const MODEL_VERSION = 'radar-5';
 
 /** How many live-token protocols the Live token view carries, by market cap. */
 export const LIVE_ROWS = 24;
@@ -249,6 +259,15 @@ export interface WalkForwardView {
   slope: number;
 }
 
+/** One rolling walk-forward cut (radar-5, primary metric), for the evidence section. */
+export interface WalkForwardRollingView {
+  cut: number;
+  nTrain: number;
+  nTest: number;
+  medianLogErr: number;
+  meanLogErr: number;
+}
+
 /** Everything the dashboard needs: the board, the live set, and the model it runs. */
 export interface RadarData {
   as_of: string;
@@ -266,9 +285,25 @@ export interface RadarData {
   /** The live-token protocols the size curve was fit on, as [tvl_usd, mcap_usd] pairs, so the
    * dashboard can draw the curve against its own evidence and refit it in the browser. */
   curve_points: [number, number][];
+  /** The number of clean comps the curve was fit on (radar-5): the live-token
+   * protocols in a rankable category. */
+  curve_comps: number;
+  /** The categories that never calibrate the curve (radar-5). */
+  curve_excluded_categories: string[];
   factors: CategoryFactorView[];
   odds_validation: OddsValidationView;
   walkforward: WalkForwardView[];
+  /** The rolling walk-forward (radar-5, primary metric): the five cuts, the
+   * pooled median and mean log error, and the curve-times-factor pooled median
+   * beside the full model's, so the two are directly comparable. */
+  walkforward_rolling: {
+    folds: WalkForwardRollingView[];
+    pooledMedianLogErr: number;
+    pooledMeanLogErr: number;
+    pooledMedianLogErrCurveFactor: number;
+    nErrs: number;
+    nDated: number;
+  };
   /** The placebo test (radar-4): what the metrics fall to when the target is shuffled. */
   placebo: PlaceboResult;
   /** The ablation test (radar-4): one term out at a time, re-scored on the same held-out folds. */
@@ -387,8 +422,9 @@ function bySlug(protocols: SnapshotProtocol[]): Map<string, SnapshotProtocol> {
 /** The protocols the board ranks, strongest first, with ranks 1..n. */
 export function buildBoard(snapshot: Snapshot, model: ModelConstants = MODEL): BoardRow[] {
   const live = fitLive(snapshot);
-  const curve = fitSizeCurve(live);
-  const { factors, global } = categoryFactors(live, curve);
+  const liveClean = fitLive5(snapshot);
+  const curve = fitSizeCurveOLS(liveClean);
+  const { factors, global } = categoryFactors5(live, curve, snapshot);
   const liveRates = categoryLiveRates(snapshot);
   const oddsRows = oddsDataset(snapshot);
   const oddsModel = fitOdds4(oddsRows, snapshot.as_of, liveRates);
@@ -408,9 +444,10 @@ export function buildBoard(snapshot: Snapshot, model: ModelConstants = MODEL): B
   for (const p of early) chosen.set(p.slug, p);
 
   const boardProtocols = [...chosen.values()];
-  // The bootstrap ranges: 200 resamples of the live comparables, refitting the curve and the
-  // factors each time, so every row carries the central 90% of its implied value and its rank.
-  const ranges = bootstrapRanges(snapshot, boardProtocols, live, model);
+  // The bootstrap ranges: 200 resamples of the live comparables, refitting the
+  // OLS clean curve and the factors each time, so every row carries the central
+  // 90% of its implied value and its rank.
+  const ranges = bootstrapRanges5(snapshot, boardProtocols, live, model);
   const scored = boardProtocols.map((p) => {
     const v = impliedValue3(p, snapshot.as_of, curve, factors, global, model);
     const odds = oddsOf4(p, snapshot.as_of, liveRates, oddsModel);
@@ -632,15 +669,17 @@ export function radarRow(row: BoardRow): RadarRow {
 export function buildRadar(snapshot: Snapshot, model: ModelConstants = MODEL): { board: BoardRow[]; radar: RadarData } {
   const board = buildBoard(snapshot, model);
   const live = fitLive(snapshot);
-  const curve = fitSizeCurve(live);
-  const { factors, global } = categoryFactors(live, curve);
+  const liveClean = fitLive5(snapshot);
+  const curve = fitSizeCurveOLS(liveClean);
+  const { factors, global } = categoryFactors5(live, curve, snapshot);
   const liveRowsList = liveRows(snapshot);
   const early = board.filter((r) => !snapshot.watchlist.includes(r.slug)).length;
   const oddsRows = oddsDataset(snapshot);
   const oddsValidation = evaluateOdds4(snapshot, oddsRows);
-  const walkforward = walkForwardCurve(snapshot, live);
-  const placebo = placeboTest(snapshot);
-  const ablation = ablationTest(snapshot);
+  const walkforward = walkForwardCurve5(snapshot, liveClean, live);
+  const walkforwardRolling = rollingWalkForward5(snapshot, liveClean);
+  const placebo = placeboTest5(snapshot);
+  const ablation = ablationTest5(snapshot);
   const radar: RadarData = {
     as_of: snapshot.as_of,
     source: snapshot.source,
@@ -661,7 +700,9 @@ export function buildRadar(snapshot: Snapshot, model: ModelConstants = MODEL): {
       n: curve.n,
       downweighted: curve.downweighted,
     },
-    curve_points: live.map((p) => [p.tvl_usd, p.mcap_usd] as [number, number]),
+    curve_points: liveClean.map((p) => [p.tvl_usd, p.mcap_usd] as [number, number]),
+    curve_comps: liveClean.length,
+    curve_excluded_categories: [...NON_CALIBRATING_CATEGORIES].sort(),
     factors: factors.map((f) => ({ category: f.category, factor: f.factor, comps: f.comps, rawLog: f.rawLog })),
     odds_validation: oddsValidation,
     walkforward: walkforward.map((w) => ({
@@ -672,6 +713,20 @@ export function buildRadar(snapshot: Snapshot, model: ModelConstants = MODEL): {
       meanLogErr: w.meanLogErr,
       slope: w.slope,
     })),
+    walkforward_rolling: {
+      folds: walkforwardRolling.folds.map((f) => ({
+        cut: f.cut,
+        nTrain: f.nTrain,
+        nTest: f.nTest,
+        medianLogErr: f.medianLogErr,
+        meanLogErr: f.meanLogErr,
+      })),
+      pooledMedianLogErr: walkforwardRolling.pooledMedianLogErr,
+      pooledMeanLogErr: walkforwardRolling.pooledMeanLogErr,
+      pooledMedianLogErrCurveFactor: walkforwardRolling.pooledMedianLogErrCurveFactor,
+      nErrs: walkforwardRolling.nErrs,
+      nDated: walkforwardRolling.nDated,
+    },
     placebo,
     ablation,
     watchlist_slugs: snapshot.watchlist,
